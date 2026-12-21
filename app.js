@@ -300,10 +300,23 @@ async function delMedia(n){if(!confirm('Xóa ảnh?'))return;try{let {error}=awa
 async function users(){if(!can('Admin'))throw Error('Chỉ Admin được quản lý vai trò');let {data,error}=await db.from('profiles').select('id,display_name,role,created_at').order('created_at',{ascending:false});if(error)throw error;$('#content').innerHTML='<h1>Người dùng & vai trò</h1><p class="sub">Tạo user trong Supabase Authentication → Users. Trang này chỉ cấp role cho tài khoản đã tồn tại.</p><div class="table-wrap"><table><thead><tr><th>USER ID</th><th>TÊN</th><th>ROLE</th><th>THAO TÁC</th></tr></thead><tbody>'+(data||[]).map(u=>'<tr><td><code>'+esc(u.id)+'</code></td><td>'+esc(u.display_name)+'</td><td><select id="r-'+u.id+'">'+roles.map(r=>'<option '+(u.role===r?'selected':'')+'>'+r+'</option>').join('')+'</select></td><td><button class="primary smallbtn" onclick="setRole(\''+u.id+'\')">Lưu</button></td></tr>').join('')+'</tbody></table></div>'}
 async function setRole(id){if(!can('Admin'))return;let role=$('#r-'+id).value;if(id===session.user.id&&role!=='Admin')return toast('Không tự hạ quyền Admin hiện tại');try{let {error}=await db.from('profiles').update({role:String(role).toLowerCase()}).eq('id',id);if(error)throw error;toast('Đã cập nhật role');await users()}catch(e){err(e)}}
 async function ads(){
- if(!can('Admin'))throw Error('Chỉ Admin được quản lý quảng cáo');
- const {data,error}=await db.from('ad_slots').select('*').order('slot_key');if(error)throw error;
- const slots=data||[];
- $('#content').innerHTML='<h1>Quản lý quảng cáo</h1><p class="sub">Cấu hình mã quảng cáo cho website người đọc. Chỉ Admin được thay đổi mã nhúng.</p><div class="panel"><p><b>Lưu ý:</b> Chỉ dán mã quảng cáo từ nhà cung cấp tin cậy (ví dụ mã AdSense). Mã được hiển thị trong iframe sandbox; một số mạng quảng cáo có thể yêu cầu cấu hình tích hợp riêng.</p></div>'+slots.map(a=>'<div class="form-card" style="max-width:1000px;margin:16px 0"><div class="row between"><h3>'+esc(a.label)+'</h3><label><input type="checkbox" id="adEnabled-'+a.slot_key+'" '+(a.enabled?'checked':'')+'> Bật vị trí này</label></div><label>Tên vị trí</label><input id="adLabel-'+a.slot_key+'" value="'+esc(a.label)+'"><label>Chiều cao khung (px)</label><input type="number" min="50" max="1200" id="adHeight-'+a.slot_key+'" value="'+Number(a.height_px||120)+'"><label>Mã quảng cáo HTML / JavaScript</label><textarea id="adCode-'+a.slot_key+'" rows="7" spellcheck="false" style="width:100%;font-family:monospace">'+esc(a.ad_code||'')+'</textarea><p class="hint">Mã chỉ chạy trên website người đọc khi vị trí được bật. Để trống nếu chưa có mã.</p><button class="primary" onclick="saveAdSlot(\''+a.slot_key+'\')">Lưu vị trí quảng cáo</button></div>').join('');
+ if(!can('Admin'))throw Error('Only Admin can manage ads');
+ const [{data,error},{data:settingsRow,error:settingsError}]=await Promise.all([
+  db.from('ad_slots').select('*').order('slot_key'),
+  db.from('cms_settings').select('settings').eq('id',1).maybeSingle()
+ ]);
+ if(error)throw error;if(settingsError)throw settingsError;
+ const slots=data||[],globalEnabled=settingsRow?.settings?.adsEnabled===true;
+ $('#content').innerHTML='<h1>Ad Management</h1><p class="sub">Manage ad visibility on the reader website. The master switch controls all placements.</p><div class="form-card" style="max-width:1000px;margin:16px 0"><div class="row between"><div><h3>Website advertising</h3><p class="hint">Master switch. Individual placements can still be turned off below.</p></div><label><input type="checkbox" id="adsMasterToggle" '+(globalEnabled?'checked':'')+' onchange="setGlobalAdsEnabled(this.checked)"> Enable ads site-wide</label></div><p class="hint">For reader safety, the website only renders static HTML/image creatives. Third-party scripts, embedded frames, pop-ups and executable code are blocked.</p></div>'+slots.map(a=>'<div class="form-card" style="max-width:1000px;margin:16px 0"><div class="row between"><h3>'+esc(a.label)+'</h3><label><input type="checkbox" id="adEnabled-'+a.slot_key+'" '+(a.enabled?'checked':'')+'> Enable this placement</label></div><label>Placement name</label><input id="adLabel-'+a.slot_key+'" value="'+esc(a.label)+'"><label>Frame height (px)</label><input type="number" min="50" max="1200" id="adHeight-'+a.slot_key+'" value="'+Number(a.height_px||120)+'"><label>Static ad HTML</label><textarea id="adCode-'+a.slot_key+'" rows="7" spellcheck="false" style="width:100%;font-family:monospace">'+esc(a.ad_code||'')+'</textarea><p class="hint">Use a static image/link creative. JavaScript and third-party script snippets are not executed.</p><button class="primary" onclick="saveAdSlot(\''+a.slot_key+'\')">Save placement</button></div>').join('');
+}
+async function setGlobalAdsEnabled(enabled){
+ if(!can('Admin'))return toast('Only Admin can manage ads');
+ try{
+  const {data,error}=await db.from('cms_settings').select('settings').eq('id',1).maybeSingle();if(error)throw error;
+  const settings={...(data?.settings||{}),adsEnabled:!!enabled};
+  const {error:saveError}=await db.from('cms_settings').upsert({id:1,settings,updated_at:new Date().toISOString()},{onConflict:'id'});if(saveError)throw saveError;
+  toast(enabled?'Site-wide ads enabled (static creatives only)':'Site-wide ads disabled');
+ }catch(e){err(e);$('#adsMasterToggle').checked=!enabled}
 }
 async function saveAdSlot(key){
  if(!can('Admin'))return toast('Chỉ Admin được quản lý quảng cáo');
