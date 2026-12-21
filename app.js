@@ -2,7 +2,7 @@
 const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)],cfg=window.MONKEY_CMS_CONFIG||window.ORANGE_CMS_CONFIG||{};
 const supabaseReady=!!(window.supabase&&cfg.SUPABASE_URL&&cfg.SUPABASE_ANON_KEY);
 const db=supabaseReady?window.supabase.createClient(cfg.SUPABASE_URL,cfg.SUPABASE_ANON_KEY,{auth:{persistSession:true,autoRefreshToken:true,detectSessionInUrl:true}}):null;
-let session=null,profile=null,page='dashboard',P=[],C=[],S={};const roles=['Admin','Editor','Author','Viewer'];
+let session=null,profile=null,page='dashboard',P=[],C=[],S={},appInitialized=false;const roles=['Admin','Editor','Author','Viewer'];
 const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const clean=s=>DOMPurify.sanitize(s||'',{USE_PROFILES:{html:true}});
 const can=(...r)=>!!profile&&r.includes(profile.role);
@@ -12,13 +12,13 @@ window.addEventListener('error',e=>{console.error('Monkeystories runtime error',
 window.addEventListener('unhandledrejection',e=>{console.error('Monkeystories async error',e.reason)});
 function loginView(m=''){profile=null;$('#app').classList.add('hidden');$('#login').classList.remove('hidden');if(m)$('#authMessage').textContent=m}
 async function getProfile(){const {data,error}=await db.from('profiles').select('id,display_name,role').eq('id',session.user.id).single();if(error)throw error;profile=data;profile.role=String(profile.role||'viewer').toLowerCase().replace(/^./,c=>c.toUpperCase());if(!roles.includes(profile.role))throw Error('Tài khoản chưa được cấp role hợp lệ trong profiles')}
-function appView(){ $('#login').classList.add('hidden');$('#app').classList.remove('hidden');$('#userBadge').textContent=session.user.email;$('#roleLabel').textContent='ROLE: '+profile.role;$$('#nav button').forEach(b=>b.classList.toggle('hidden',(b.dataset.page==='users'||b.dataset.page==='ads')&&!can('Admin')));go('dashboard')}
+function appView(){ $('#login').classList.add('hidden');$('#app').classList.remove('hidden');$('#userBadge').textContent=session.user.email;$('#roleLabel').textContent='ROLE: '+profile.role;$('#nav button').forEach(b=>b.classList.toggle('hidden',(b.dataset.page==='users'||b.dataset.page==='ads')&&!can('Admin')));if(!appInitialized){appInitialized=true;go('dashboard')}}
 async function handleLogin(){if(!db){loginView('Không tải được kết nối Supabase. Hãy tải lại trang hoặc kiểm tra kết nối mạng.');return}const email=$('#username').value.trim(),password=$('#password').value,button=$('#loginBtn');if(!email||!password){toast('Nhập email và mật khẩu');return}button.disabled=true;button.textContent='Đang đăng nhập…';try{const {data,error}=await db.auth.signInWithPassword({email,password});if(error)throw error;session=data.session;await getProfile();appView()}catch(e){loginView('Đăng nhập thất bại: '+(e?.message||'Không xác định'));console.error('Supabase sign-in failed',e)}finally{button.disabled=false;button.textContent='Đăng nhập'}}
 async function handleForgotPassword(){if(!db){toast('Không tải được kết nối Supabase. Hãy tải lại trang.');return}const email=$('#username').value.trim(),button=$('#forgotBtn');if(!email){toast('Nhập email trước');$('#username').focus();return}button.disabled=true;button.textContent='Đang gửi…';try{const {error}=await db.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});if(error)throw error;toast('Nếu email tồn tại, hướng dẫn khôi phục đã được gửi.')}catch(e){err(e)}finally{button.disabled=false;button.textContent='Quên mật khẩu?'}}
 $('#loginBtn').addEventListener('click',handleLogin);
 $('#forgotBtn').addEventListener('click',handleForgotPassword);
 $('#password').addEventListener('keydown',e=>{if(e.key==='Enter'){e.preventDefault();handleLogin()}});
-$('#logout').onclick=async()=>{const {error}=await db.auth.signOut();if(error)err(error);session=null;loginView('Đã đăng xuất')};
+$('#logout').onclick=async()=>{const {error}=await db.auth.signOut();if(error)err(error);session=null;appInitialized=false;loginView('Đã đăng xuất')};
 if(db)db.auth.onAuthStateChange((_ev,s)=>{session=s;if(!s){profile=null;loginView()}else{setTimeout(async()=>{if(session?.user?.id!==s.user.id)return;try{await getProfile();appView()}catch(e){loginView(e.message)}},0)}});
 $('#nav').onclick=e=>{let b=e.target.closest('[data-page]');if(b&&!b.classList.contains('hidden'))go(b.dataset.page)};$('#themeBtn').onclick=()=>document.body.classList.toggle('light');
 $('#modalClose').onclick=closeModal;$('#modal').onclick=e=>{if(e.target.id==='modal')closeModal()};function openModal(){$('#modal').classList.remove('hidden')}function closeModal(){$('#modal').classList.add('hidden')}
@@ -128,7 +128,7 @@ async function clonePostFromUrl(){const url=$('#pUrl').value.trim();if(!/^https?
 let editorChapters=[];
 async function loadChapterManager(){
  const host=$('#chapterList');if(!host)return;
- if(!editing){host.innerHTML='<p class="hint">Hãy lưu thông tin truyện trước, sau đó thêm các chương.</p>';return}
+ if(!editing){host.innerHTML='<p class="hint">Bạn có thể tạo chương trước khi lưu truyện. Khi lưu chương đầu tiên, CMS sẽ tạo một bản nháp liên kết; sau đó bạn có thể lưu thông tin truyện.</p>';return}
  host.textContent='Đang tải chương...';
  try{const {data,error}=await db.from('post_chapters').select('*').eq('post_id',editing).order('sort_order',{ascending:true}).order('chapter_number',{ascending:true});if(error)throw error;editorChapters=data||[];renderChapterManager();if(editorChapters.length){window.postDraft.content_mode='chapter';$('#normalMode')?.classList.remove('active');$('#chapterMode')?.classList.add('active');$('#chapterManager')?.classList.remove('hidden')}}catch(e){host.innerHTML='<p class="hint">Không tải được chương: '+esc(e.message)+'</p>';console.error(e)}
 }
@@ -156,9 +156,9 @@ async function saveAllChapters(){
  }catch(e){err(e)}
 }
 async function addChapter(){
- if(!editing){toast('Hãy lưu truyện trước khi thêm chương');return}
+ let postId;try{postId=await ensurePostShell()}catch(e){return err(e)}
  const next=editorChapters.reduce((m,c)=>Math.max(m,Number(c.chapter_number)||0),0)+1;
- const {data,error}=await db.from('post_chapters').insert({post_id:editing,chapter_number:next,title:'Chapter '+next+': Tiêu đề chương',slug:'chapter-'+next,content:'',status:can('Admin')?'published':'draft',sort_order:editorChapters.length,created_by:session.user.id}).select('*').single();
+ const {data,error}=await db.from('post_chapters').insert({post_id:postId,chapter_number:next,title:'Chapter '+next+': Tiêu đề chương',slug:'chapter-'+next,content:'',status:can('Admin')?'published':'draft',sort_order:editorChapters.length,created_by:session.user.id}).select('*').single();
  if(error)return err(error);editorChapters.push(data);renderChapterManager();toast('Đã thêm chương '+next);
 }
 async function saveChapter(id){
@@ -247,15 +247,24 @@ async function analyzeChaptersAI(){
   renderChapterSelection();
  }catch(e){panel.innerHTML='<p class="hint">Không thể phân tích: '+esc(e.message||'Lỗi AI')+'</p>';err(e)}
 }
+async function ensurePostShell(){
+ if(editing)return editing;
+ const title=$('#pTitle')?.value.trim()||'Untitled story';
+ const shellSlug='draft-chapters-'+crypto.randomUUID().replace(/-/g,'').slice(0,16);
+ const {data,error}=await db.from('posts').insert({title,slug:shellSlug,status:'draft',post_type:'chapter',content:'',lang,created_by:session.user.id,updated_at:new Date().toISOString()}).select('id').single();
+ if(error)throw error;
+ editing=data.id;window.postDraft=window.postDraft||{};window.postDraft.post_type='chapter';window.postDraft.content_mode='chapter';
+ return editing;
+}
 async function saveAIChapters(){
- if(!editing)return toast('Hãy lưu thông tin truyện trước, sau đó mới lưu chương AI');
  const selected=[...document.querySelectorAll('#chapterAnalysis .chapter-include')].filter(x=>x.checked).map(x=>Number(x.dataset.index)).filter(Number.isInteger);
  if(!selected.length)return toast('Hãy tick ít nhất một chương muốn tạo');
  const drafts=selected.map(i=>aiChapterDrafts[i]).filter(Boolean);
  if(!drafts.length)return toast('Không có chương hợp lệ để lưu');
  if(!confirm('Tạo '+drafts.length+' chương đã chọn? Các chương hiện có sẽ được giữ nguyên.'))return;
+ let postId;try{postId=await ensurePostShell()}catch(e){return err(e)}
  const start=editorChapters.reduce((m,c)=>Math.max(m,Number(c.chapter_number)||0),0);
- const rows=drafts.map((c,i)=>{const n=start+i+1,title=String(c.title||('Chapter '+n)).trim(),content=c.content||'';return {post_id:editing,chapter_number:n,title:'Chapter '+n+': '+title.replace(/^Chapter\s+\d+\s*[:：—–-]\s*/i,''),slug:'chapter-'+n+'-'+slugify(title).slice(0,80),content,status:can('Admin')?'published':'draft',sort_order:editorChapters.length+i,created_by:session.user.id}});
+ const rows=drafts.map((c,i)=>{const n=start+i+1,title=String(c.title||('Chapter '+n)).trim(),content=c.content||'';return {post_id:postId,chapter_number:n,title:'Chapter '+n+': '+title.replace(/^Chapter\s+\d+\s*[:：—–-]\s*/i,''),slug:'chapter-'+n+'-'+slugify(title).slice(0,80),content,status:can('Admin')?'published':'draft',sort_order:editorChapters.length+i,created_by:session.user.id}});
  try{
   const {data,error}=await db.from('post_chapters').insert(rows).select('*');if(error)throw error;
   editorChapters=[...editorChapters,...(data||[])];
