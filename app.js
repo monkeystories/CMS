@@ -169,12 +169,34 @@ async function moveChapter(id,delta){
  catch(e){editorChapters=previous;renderChapterManager();err(e)}
 }
 
+function chapterHeading(text){
+ const re=/^\s*(?:chapter|chap(?:ter)?|ch\.?|episode|ep\.?)\s*(\d+|[ivxlcdm]+)\s*[:：—–-]\s*(.+?)\s*$/i;
+ const m=String(text||'').trim().match(re);
+ return m?{number:m[1],title:m[2]}:null;
+}
+function renderChapterSelection(){
+ const panel=$('#chapterAnalysis');if(!panel)return;
+ const count=aiChapterDrafts.length;
+ if(!count){panel.innerHTML='<b>Không có chương được nhận diện.</b>';return}
+ panel.innerHTML='<div class="row between"><b>Đã nhận diện '+count+' chương</b><span class="hint">Bỏ tick những chương không muốn tạo</span></div><div class="chapter-selection-list">'+aiChapterDrafts.map((c,i)=>'<label class="chapter-selection-item" style="display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid var(--border,#334155)"><input type="checkbox" class="chapter-include" data-index="'+i+'" checked style="margin-top:4px"><span><b>Chapter '+esc(c.chapter_number)+': '+esc(c.title)+'</b><small class="hint" style="display:block">'+String(c.content||'').length.toLocaleString('vi-VN')+' ký tự</small></span></label>').join('')+'</div><div class="row between" style="margin-top:14px"><span class="hint">Chỉ các chương còn tick mới được tạo.</span><button class="primary" onclick="saveAIChapters()">＋ Tạo các chương đã chọn</button></div>';
+}
 function analyzeChapters(){
- const doc=new DOMParser().parseFromString($('#pContent').innerHTML,'text/html'),nodes=[...doc.querySelectorAll('h1,h2,h3,p,strong,b,div')],re=/^\s*(?:chapter|chap(?:ter)?|ch\.?|episode|ep\.?)\s*(\d+|[ivxlcdm]+)\s*[:：—–-]\s*(.+?)\s*$/i,found=[],seen=new Set();
- nodes.forEach((el,i)=>{const text=el.textContent.trim(),m=text.match(re),key=text.replace(/\s+/g,' ').toLowerCase();if(m&&text.length<180&&!seen.has(key)){seen.add(key);found.push({number:m[1],title:m[2],index:i})}});
+ const doc=new DOMParser().parseFromString($('#pContent').innerHTML,'text/html');
+ let blocks=[...doc.body.children];
+ let headings=blocks.map((el,index)=>({index,heading:chapterHeading(el.textContent)})).filter(x=>x.heading);
+ if(!headings.length){
+  const candidates=[...doc.querySelectorAll('h1,h2,h3,p')].filter(el=>el.children.length===0);
+  headings=candidates.map((el,index)=>({index,heading:chapterHeading(el.textContent),el})).filter(x=>x.heading);
+  if(headings.length)blocks=candidates;
+ }
  const panel=$('#chapterAnalysis');panel.classList.remove('hidden');
- if(!found.length){panel.innerHTML='<b>Chưa nhận diện được chương</b><p>Hãy định dạng mỗi tiêu đề thành <code>Chapter 1: TIÊU ĐỀ</code> hoặc <code>Chapter 1 — TIÊU ĐỀ</code>.</p>';return}
- panel.innerHTML='<b>Đã nhận diện '+found.length+' chương</b><ol>'+found.map(x=>'<li><b>Chapter '+esc(x.number)+': '+esc(x.title)+'</b></li>').join('')+'</ol><p class="hint">Đây là phân tích cấu trúc tại trình duyệt. Nút AI sẽ dùng Edge Function khi được cấu hình khóa AI.</p><button class="outline" onclick="analyzeChaptersAI()">✦ Phân tích sâu bằng AI</button>';
+ if(!headings.length){panel.innerHTML='<b>Chưa nhận diện được chương</b><p>Hãy định dạng mỗi tiêu đề thành <code>Chapter 1: TITLE</code> hoặc <code>Chapter 1 — TITLE</code>.</p>';return}
+ aiChapterDrafts=headings.map((h,i)=>{
+  const end=headings[i+1]?.index??blocks.length;
+  const content=blocks.slice(h.index+1,end).map(el=>el.innerHTML).join('\n');
+  return {chapter_number:i+1,title:h.heading.title,content};
+ });
+ renderChapterSelection();
 }
 let aiChapterDrafts=[];
 async function analyzeChaptersAI(){
@@ -185,19 +207,30 @@ async function analyzeChaptersAI(){
  try{
   const {data,error}=await db.functions.invoke('chapter-analyzer',{body:{content:source,title}});
   if(error)throw error;if(!Array.isArray(data?.chapters))throw Error(data?.error||'AI không trả về danh sách chương');
-  aiChapterDrafts=data.chapters;
+  aiChapterDrafts=data.chapters.map((c,i)=>({chapter_number:Number(c.chapter_number)||i+1,title:c.title||('Chapter '+(i+1)),content:c.content||''}));
   const warnings=(data.warnings||[]).map(x=>'<li>'+esc(x)+'</li>').join('');
-  panel.innerHTML='<div class="ai-chapter-result"><div class="row between"><b>AI nhận diện '+aiChapterDrafts.length+' chương</b><span class="pill">GPT-4o mini</span></div><p>'+esc(data.explanation||'Kiểm tra nội dung từng chương trước khi lưu.')+'</p>'+(warnings?'<b>Lưu ý</b><ul>'+warnings+'</ul>':'')+(aiChapterDrafts.length?aiChapterDrafts.map((c,i)=>'<details class="ai-chapter-item" open><summary><b>Chapter '+esc(c.chapter_number)+': '+esc(c.title)+'</b><span class="hint"> · '+String(c.content||'').length.toLocaleString('vi-VN')+' ký tự</span></summary><label>TIÊU ĐỀ</label><input id="aiChapterTitle-'+i+'" value="'+esc(c.title)+'"><label>NỘI DUNG</label><textarea id="aiChapterContent-'+i+'" rows="8">'+esc(c.content)+'</textarea></details>').join(''):'<p>Không tìm thấy ranh giới chương rõ ràng. Bạn có thể dùng phân tích nhanh hoặc chia nội dung thành phần nhỏ hơn.</p>')+(aiChapterDrafts.length?'<div class="row between" style="margin-top:14px"><span class="hint">Chưa lưu vào database</span><button class="primary" onclick="saveAIChapters()">＋ Lưu tất cả chương vào truyện</button></div>':'')+'</div>';
+  panel.innerHTML='<div class="ai-chapter-result">'+(data.explanation?'<p>'+esc(data.explanation)+'</p>':'')+(warnings?'<b>Lưu ý</b><ul>'+warnings+'</ul>':'')+'</div>';
+  renderChapterSelection();
  }catch(e){panel.innerHTML='<p class="hint">Không thể phân tích: '+esc(e.message||'Lỗi AI')+'</p>';err(e)}
 }
 async function saveAIChapters(){
  if(!editing)return toast('Hãy lưu thông tin truyện trước, sau đó mới lưu chương AI');
- if(!aiChapterDrafts.length)return toast('Không có chương để lưu');
- if(!confirm('Lưu '+aiChapterDrafts.length+' chương AI vào truyện này? Chương hiện có sẽ được giữ nguyên.'))return;
+ const selected=[...document.querySelectorAll('#chapterAnalysis .chapter-include')].filter(x=>x.checked).map(x=>Number(x.dataset.index)).filter(Number.isInteger);
+ if(!selected.length)return toast('Hãy tick ít nhất một chương muốn tạo');
+ const drafts=selected.map(i=>aiChapterDrafts[i]).filter(Boolean);
+ if(!drafts.length)return toast('Không có chương hợp lệ để lưu');
+ if(!confirm('Tạo '+drafts.length+' chương đã chọn? Các chương hiện có sẽ được giữ nguyên.'))return;
  const start=editorChapters.reduce((m,c)=>Math.max(m,Number(c.chapter_number)||0),0);
- const rows=aiChapterDrafts.map((c,i)=>{const n=start+i+1,title=$('#aiChapterTitle-'+i)?.value.trim()||c.title||('Chương '+n),content=$('#aiChapterContent-'+i)?.value??c.content??'';return {post_id:editing,chapter_number:n,title:'Chapter '+n+' - '+title,slug:'chapter-'+n+'-'+slugify(title).slice(0,80),content,status:'draft',sort_order:editorChapters.length+i,created_by:session.user.id}});
- try{const {data,error}=await db.from('post_chapters').insert(rows).select('*');if(error)throw error;editorChapters=[...editorChapters,...(data||[])];setPostType('chapter');const parentUpdate=await db.from('posts').update({post_type:'post',updated_at:new Date().toISOString()}).eq('id',editing);if(parentUpdate.error)throw parentUpdate.error;window.postDraft.post_type='post';renderChapterManager();toast('Đã lưu '+(data||[]).length+' chương. Tất cả ở trạng thái bản nháp.');aiChapterDrafts=[];$('#chapterAnalysis').innerHTML='<p class="hint">Đã lưu các chương AI. Hãy mở từng chương để rà soát trước khi xuất bản.</p>'}
- catch(e){err(e)}
+ const rows=drafts.map((c,i)=>{const n=start+i+1,title=String(c.title||('Chapter '+n)).trim(),content=c.content||'';return {post_id:editing,chapter_number:n,title:'Chapter '+n+': '+title.replace(/^Chapter\s+\d+\s*[:：—–-]\s*/i,''),slug:'chapter-'+n+'-'+slugify(title).slice(0,80),content,status:'draft',sort_order:editorChapters.length+i,created_by:session.user.id}});
+ try{
+  const {data,error}=await db.from('post_chapters').insert(rows).select('*');if(error)throw error;
+  editorChapters=[...editorChapters,...(data||[])];
+  setPostType('chapter');
+  const parentUpdate=await db.from('posts').update({post_type:'chapter',updated_at:new Date().toISOString()}).eq('id',editing);if(parentUpdate.error)throw parentUpdate.error;
+  window.postDraft.post_type='chapter';window.postDraft.content_mode='chapter';
+  renderChapterManager();toast('Đã tạo '+(data||[]).length+' chương đã chọn ở trạng thái bản nháp.');
+  aiChapterDrafts=[];$('#chapterAnalysis').innerHTML='<p class="hint">Đã tạo các chương đã chọn. Bạn có thể chỉnh sửa và lưu từng chương ở phần Quản lý chương.</p>';
+ }catch(e){err(e)}
 }
 
 function schedulePostAutosave(){clearTimeout(autoSaveTimer);if(!editing)return;$('#autosaveState').textContent='Có thay đổi chưa lưu';autoSaveTimer=setTimeout(()=>savePost(true),30000)}
