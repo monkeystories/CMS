@@ -23,8 +23,32 @@ if(db)db.auth.onAuthStateChange((_ev,s)=>{session=s;if(!s){profile=null;loginVie
 $('#nav').onclick=e=>{let b=e.target.closest('[data-page]');if(b&&!b.classList.contains('hidden'))go(b.dataset.page)};$('#themeBtn').onclick=()=>document.body.classList.toggle('light');
 $('#modalClose').onclick=closeModal;$('#modal').onclick=e=>{if(e.target.id==='modal')closeModal()};function openModal(){$('#modal').classList.remove('hidden')}function closeModal(){$('#modal').classList.add('hidden')}
 const names={dashboard:'Bảng điều khiển',posts:'Bài viết',categories:'Danh mục',media:'Thư viện phương tiện',users:'Người dùng & vai trò',settings:'Cài đặt chung',ads:'Quản lý quảng cáo',permissions:'Phân quyền tài khoản',tokens:'API Tokens',cache:'Xóa cache',password:'Đổi mật khẩu'};
-function go(p){page=p;$$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));$('#crumb').textContent=names[p];render()}
-async function render(){try{if(page==='dashboard')await dashboard();else if(page==='posts')await posts();else if(page==='categories')await categories();else if(page==='media')await media();else if(page==='users')await users();else if(page==='settings')await settings();else if(page==='ads')await ads();else if(page==='permissions')await permissions();else if(page==='tokens')await tokens();else if(page==='cache')await cachePage();else password()}catch(e){err(e)}}
+let renderRequestId=0;
+function go(p){
+ if(!names[p])return;
+ page=p;renderRequestId++;
+ const modal=$('#modal');if(modal&&!modal.classList.contains('hidden'))closeModal();
+ $$('#nav button').forEach(b=>b.classList.toggle('active',b.dataset.page===p));
+ $('#crumb').textContent=names[p];
+ render();
+}
+async function render(){
+ const requestId=renderRequestId,target=page;
+ try{
+  if(target==='dashboard')await dashboard();
+  else if(target==='posts')await posts();
+  else if(target==='categories')await categories();
+  else if(target==='media')await media();
+  else if(target==='users')await users();
+  else if(target==='settings')await settings();
+  else if(target==='ads')await ads();
+  else if(target==='permissions')await permissions();
+  else if(target==='tokens')await tokens();
+  else if(target==='cache')cachePage();
+  else if(target==='password')password();
+  if(requestId!==renderRequestId)return;
+ }catch(e){if(requestId===renderRequestId)err(e)}
+}
 function permissions(){if(!can('Admin'))throw Error('Chỉ Admin được xem ma trận quyền');const rows=[['Bảng điều khiển','Có','Có','Có','Có'],['Xem bài đã xuất bản','Có','Có','Có','Có'],['Tạo bài nháp','Có','Có','Có','Không'],['Sửa bài người khác','Có','Có','Không','Không'],['Xuất bản bài','Có','Có','Không','Không'],['Xóa bài','Có','Có','Không','Không'],['Quản lý danh mục','Có','Có','Không','Không'],['Tải/xóa media','Có','Có','Không','Không'],['Quản lý người dùng và role','Có','Không','Không','Không'],['Cài đặt hệ thống','Có','Không','Không','Không']];$('#content').innerHTML='<h1>Phân quyền tài khoản</h1><p class="sub">Quyền thực tế được kiểm soát ở Supabase RLS; bảng dưới đây là mô tả giao diện.</p><div class="table-wrap"><table><thead><tr><th>CHỨC NĂNG</th><th>ADMIN</th><th>EDITOR</th><th>AUTHOR</th><th>VIEWER</th></tr></thead><tbody>'+rows.map(r=>'<tr>'+r.map((v,i)=>'<td>'+(i?'<span class="pill">'+v+'</span>':v)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'}
 function tokens(){$('#content').innerHTML='<h1>API Tokens</h1><div class="form-card" style="max-width:900px"><p>Không lưu API token thô trong trình duyệt hoặc localStorage. Chức năng cấp, thu hồi và chỉ hiển thị token một lần cần Edge Function phía máy chủ cùng bảng lưu hash.</p><p class="hint">Chức năng này được giữ an toàn và chưa bật cho tới khi bổ sung dịch vụ quản lý token phía máy chủ.</p></div>'}
 function cachePage(){$('#content').innerHTML='<h1>Xóa cache</h1><div class="form-card" style="max-width:700px"><p>Xóa bộ nhớ đệm giao diện của trình duyệt. Không xóa bài viết, ảnh hoặc dữ liệu Supabase.</p><button class="primary" onclick="clearUiCache()">Xóa cache giao diện</button></div>'}
@@ -171,35 +195,43 @@ async function moveChapter(id,delta){
  catch(e){editorChapters=previous;renderChapterManager();err(e)}
 }
 
-function chapterHeading(text){
- const re=/^\s*(?:chapter|chap(?:ter)?|ch\.?|episode|ep\.?)\s*(\d+|[ivxlcdm]+)\s*[:：—–-]\s*(.+?)\s*$/i;
- const m=String(text||'').trim().match(re);
- return m?{number:m[1],title:m[2]}:null;
+function normalizeChapterText(value){
+ return String(value||'').replace(/[\u200B-\u200D\uFEFF]/g,'').replace(/\u00a0/g,' ').replace(/[ \t]+/g,' ').replace(/\s+/g,' ').trim();
+}
+function chapterHeading(value){
+ const raw=normalizeChapterText(value);if(!raw)return null;
+ const patterns=[
+  /^(?:chapter|chap(?:ter)?|ch\.?|episode|ep\.?)\s*(\d+|[ivxlcdm]+)\s*(?:[:：—–-]\s*|\.\s*)(.+)$/i,
+  /^(?:chapter|chap(?:ter)?|ch\.?|episode|ep\.?)\s*(\d+|[ivxlcdm]+)\s+(.+)$/i,
+  /^第\s*(\d+)\s*章\s*[:：—–-]?\s*(.*)$/,
+  /^chapter\s+(\d+|[ivxlcdm]+)$/i
+ ];
+ for(const re of patterns){const m=raw.match(re);if(m)return {number:m[1],title:normalizeChapterText(m[2]||''),needsNext:!normalizeChapterText(m[2]||'')};}
+ return null;
+}
+function getChapterBlocks(root){
+ const all=[...root.querySelectorAll('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,div')];
+ return all.filter(el=>!el.querySelector('h1,h2,h3,h4,h5,h6,p,li,blockquote,pre,div')).map(el=>({el,text:normalizeChapterText(el.innerText||el.textContent)})).filter(x=>x.text);
 }
 function renderChapterSelection(){
- const panel=$('#chapterAnalysis');if(!panel)return;
- const count=aiChapterDrafts.length;
+ const panel=$('#chapterAnalysis');if(!panel)return;const count=aiChapterDrafts.length;
  if(!count){panel.innerHTML='<b>Không có chương được nhận diện.</b>';return}
  panel.innerHTML='<div class="row between"><b>Đã nhận diện '+count+' chương</b><span class="hint">Bỏ tick những chương không muốn tạo</span></div><div class="chapter-selection-list">'+aiChapterDrafts.map((c,i)=>'<label class="chapter-selection-item" style="display:flex;align-items:flex-start;gap:10px;padding:9px 0;border-bottom:1px solid var(--border,#334155)"><input type="checkbox" class="chapter-include" data-index="'+i+'" checked style="margin-top:4px"><span><b>Chapter '+esc(c.chapter_number)+': '+esc(c.title)+'</b><small class="hint" style="display:block">'+String(c.content||'').length.toLocaleString('vi-VN')+' ký tự</small></span></label>').join('')+'</div><div class="row between" style="margin-top:14px"><span class="hint">Chỉ các chương còn tick mới được tạo.</span><button class="primary" onclick="saveAIChapters()">＋ Tạo các chương đã chọn</button></div>';
 }
 function analyzeChapters(){
- const doc=new DOMParser().parseFromString($('#pContent').innerHTML,'text/html');
- let blocks=[...doc.body.children];
- let headings=blocks.map((el,index)=>({index,heading:chapterHeading(el.textContent)})).filter(x=>x.heading);
- if(!headings.length){
-  const candidates=[...doc.querySelectorAll('h1,h2,h3,p')].filter(el=>el.children.length===0);
-  headings=candidates.map((el,index)=>({index,heading:chapterHeading(el.textContent),el})).filter(x=>x.heading);
-  if(headings.length)blocks=candidates;
+ const doc=new DOMParser().parseFromString($('#pContent').innerHTML,'text/html'),blocks=getChapterBlocks(doc.body),found=[];
+ for(let i=0;i<blocks.length;i++){
+  const heading=chapterHeading(blocks[i].text);if(!heading)continue;
+  let title=heading.title,contentStart=i+1;
+  if(heading.needsNext){while(contentStart<blocks.length&&!blocks[contentStart].text)contentStart++;if(contentStart<blocks.length&&!chapterHeading(blocks[contentStart].text)){title=blocks[contentStart].text;contentStart++;}}
+  found.push({index:i,contentStart,title:title||('Chapter '+heading.number),number:heading.number});
  }
  const panel=$('#chapterAnalysis');panel.classList.remove('hidden');
- if(!headings.length){panel.innerHTML='<b>Chưa nhận diện được chương</b><p>Hãy định dạng mỗi tiêu đề thành <code>Chapter 1: TITLE</code> hoặc <code>Chapter 1 — TITLE</code>.</p>';return}
- aiChapterDrafts=headings.map((h,i)=>{
-  const end=headings[i+1]?.index??blocks.length;
-  const content=blocks.slice(h.index+1,end).map(el=>el.innerHTML).join('\n');
-  return {chapter_number:i+1,title:h.heading.title,content};
- });
+ if(!found.length){panel.innerHTML='<b>Chưa nhận diện được chương</b><p>Hỗ trợ tiêu đề dạng <code>Chapter 1: TITLE</code>, <code>Chapter 1 - TITLE</code>, <code>CHAPTER 1</code> (tiêu đề ở dòng kế tiếp) hoặc <code>第1章 标题</code>.</p>';return}
+ aiChapterDrafts=found.map((h,i)=>({chapter_number:i+1,title:h.title,content:blocks.slice(h.contentStart,found[i+1]?.index??blocks.length).map(x=>x.el.outerHTML).join('\n')}));
  renderChapterSelection();
 }
+
 let aiChapterDrafts=[];
 async function analyzeChaptersAI(){
  const source=$('#pContent')?.innerText?.trim()||'',title=$('#pTitle')?.value||'';
